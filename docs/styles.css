@@ -36,6 +36,10 @@ body {
   min-height: 100vh;
 }
 
+body.modal-open {
+  overflow: hidden;
+}
+
 button,
 input,
 select,
@@ -175,6 +179,14 @@ h1 {
 .ghost-button:hover,
 .chip-button:hover {
   transform: translateY(-1px);
+}
+
+.button:disabled,
+.ghost-button:disabled,
+.chip-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .ghost-button {
@@ -395,7 +407,7 @@ h1 {
 
 .pdf-modal-card {
   width: min(1200px, 100%);
-  height: min(90vh, 900px);
+  height: min(92vh, 960px);
   background: rgba(255, 251, 245, 0.98);
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.4);
@@ -412,6 +424,10 @@ h1 {
   align-items: flex-start;
   padding: 18px 20px;
   border-bottom: 1px solid var(--line);
+  background: rgba(255, 251, 245, 0.98);
+  position: sticky;
+  top: 0;
+  z-index: 2;
 }
 
 .pdf-modal-header h3 {
@@ -423,11 +439,45 @@ h1 {
   color: var(--muted);
 }
 
-.pdf-frame {
+.pdf-toolbar {
+  justify-content: flex-end;
+}
+
+.pdf-modal-stage {
   width: 100%;
   height: 100%;
-  border: 0;
+  overflow: auto;
+  background:
+    linear-gradient(180deg, #efe4d1 0%, #f7f2e9 100%);
+  display: grid;
+  place-items: start center;
+  padding: 20px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pdf-canvas {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
   background: white;
+  border-radius: 18px;
+  box-shadow: 0 16px 40px rgba(29, 36, 48, 0.14);
+}
+
+.pdf-loading,
+.pdf-error {
+  align-self: center;
+  justify-self: center;
+  margin: auto;
+  padding: 14px 18px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.pdf-error {
+  color: var(--accent-strong);
 }
 
 @media (max-width: 1100px) {
@@ -443,8 +493,18 @@ h1 {
 }
 
 @media (max-width: 640px) {
+  body {
+    min-height: 100dvh;
+  }
+
+  .page-shell {
+    width: min(var(--max-width), calc(100vw - 14px));
+    margin: 10px auto 28px;
+  }
+
   .hero {
-    padding: 20px;
+    padding: 18px;
+    border-radius: 24px;
   }
 
   .panel,
@@ -462,5 +522,43 @@ h1 {
   .chip-button {
     width: 100%;
     justify-content: center;
+  }
+
+  .pdf-modal {
+    padding: 0;
+  }
+
+  .pdf-modal-card {
+    width: 100vw;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    border: 0;
+  }
+
+  .pdf-modal-header {
+    padding: calc(12px + env(safe-area-inset-top)) 12px 12px;
+  }
+
+  .pdf-modal-stage {
+    padding: 12px 10px calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .pdf-toolbar {
+    width: 100%;
+  }
+
+  .pdf-toolbar .ghost-button,
+  .pdf-toolbar .button {
+    min-height: 46px;
+  }
+
+  .task-actions {
+    width: 100%;
+  }
+
+  .notes-card textarea {
+    min-height: 110px;
+    font-size: 16px;
   }
 }

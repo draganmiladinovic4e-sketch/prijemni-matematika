@@ -1,4 +1,4 @@
-const CACHE_NAME = "prijemni-matematika-v1";
+const CACHE_NAME = "prijemni-matematika-v3";
 const APP_ASSETS = [
   "./",
   "./index.html",
@@ -8,6 +8,8 @@ const APP_ASSETS = [
   "./manifest.json",
   "./icons/icon.svg",
   "./assets/zbirka-za-prijemni-matematika.pdf",
+  "./vendor/pdfjs/pdf.min.mjs",
+  "./vendor/pdfjs/pdf.worker.min.mjs",
 ];
 
 self.addEventListener("install", (event) => {

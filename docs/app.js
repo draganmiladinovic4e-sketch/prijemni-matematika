@@ -2,6 +2,13 @@
   const data = window.APP_DATA;
   const app = document.getElementById("app");
   const heroStats = document.getElementById("hero-stats");
+  const pdfRuntime = {
+    modulePromise: null,
+    documentPromise: null,
+    document: null,
+    renderToken: 0,
+    renderTask: null,
+  };
 
   const STORAGE_KEYS = {
     done: "prijemni-math-done",
@@ -43,6 +50,11 @@
 
   renderHeroStats();
   render();
+  window.addEventListener("resize", debounce(() => {
+    if (state.pdfModal) {
+      renderPdfPage();
+    }
+  }, 150), { passive: true });
 
   function renderHeroStats() {
     heroStats.innerHTML = `
@@ -66,6 +78,8 @@
   }
 
   function render() {
+    document.body.classList.toggle("modal-open", Boolean(state.pdfModal));
+
     if (state.view === "home") {
       app.innerHTML = renderHome();
     } else if (state.view === "tests") {
@@ -78,6 +92,11 @@
 
     app.insertAdjacentHTML("beforeend", renderPdfModal());
     bindGlobalEvents();
+
+    if (state.pdfModal) {
+      syncPdfModalUi();
+      renderPdfPage();
+    }
   }
 
   function renderHome() {
@@ -329,12 +348,12 @@
         <div class="task-actions">
           ${
             item.statementPage
-              ? `<button class="ghost-button" data-open-pdf="${item.statementPage}" data-pdf-title="${escapeAttribute(`${label} · originalni zadatak`)}">Originalni zadatak · strana ${item.statementPage}</button>`
+              ? `<button class="ghost-button" data-open-pdf="${item.statementPage}" data-pdf-anchor="${escapeAttribute(getTaskAnchor(item, "statement"))}" data-pdf-title="${escapeAttribute(`${label} · originalni zadatak`)}">Originalni zadatak · strana ${item.statementPage}</button>`
               : ""
           }
           ${
             item.solutionPage
-              ? `<button class="ghost-button" data-open-pdf="${item.solutionPage}" data-pdf-title="${escapeAttribute(`${label} · originalno rešenje`)}">${escapeHtml(solutionButtonLabel)}</button>`
+              ? `<button class="ghost-button" data-open-pdf="${item.solutionPage}" data-pdf-anchor="${escapeAttribute(getTaskAnchor(item, "solution"))}" data-pdf-title="${escapeAttribute(`${label} · originalno rešenje`)}">${escapeHtml(solutionButtonLabel)}</button>`
               : ""
           }
         </div>
@@ -357,6 +376,38 @@
     `;
   }
 
+  function getTaskAnchor(item, mode) {
+    if (mode === "solution") {
+      const linkedLabel = item.matchSource?.match(/(\d+\.\d+)/)?.[1];
+      if (linkedLabel) {
+        return `${linkedLabel}.`;
+      }
+      if (item.label && /^\d+\.\d+$/.test(item.label)) {
+        return `${item.label}.`;
+      }
+      return firstAnchorSnippet(item.statement);
+    }
+
+    if (item.label && /^\d+\.\d+$/.test(item.label)) {
+      return `${item.label}.`;
+    }
+
+    const numberedTask = item.label?.match(/·\s*(\d+)\.\s*zadatak/i)?.[1];
+    if (numberedTask) {
+      return `${numberedTask}. ${firstAnchorSnippet(item.statement)}`;
+    }
+
+    return firstAnchorSnippet(item.statement);
+  }
+
+  function firstAnchorSnippet(statement) {
+    const line = String(statement ?? "")
+      .split("\n")
+      .map((entry) => entry.trim())
+      .find((entry) => entry.length > 8);
+    return line ? line.split(/\s+/).slice(0, 6).join(" ") : "";
+  }
+
   function renderPdfModal() {
     if (!state.pdfModal) {
       return "";
@@ -371,17 +422,222 @@
           <div class="pdf-modal-header">
             <div>
               <h3>${escapeHtml(title)}</h3>
-              <p>PDF strana ${page}</p>
+              <p data-pdf-page-indicator>Strana ${page}</p>
             </div>
-            <div class="task-actions">
-              <a class="ghost-button" href="${escapeAttribute(src)}" target="_blank" rel="noreferrer">Otvori u novom tabu</a>
+            <div class="task-actions pdf-toolbar">
+              <button class="ghost-button" data-pdf-prev>Prethodna</button>
+              <button class="ghost-button" data-pdf-next>Sledeća</button>
+              <button class="ghost-button" data-pdf-zoom-out>Umanji</button>
+              <button class="ghost-button" data-pdf-zoom-in>Uvećaj</button>
+              <a class="ghost-button" href="${escapeAttribute(src)}" target="_blank" rel="noreferrer">Otvori PDF</a>
               <button class="button" data-close-pdf-button>Zatvori</button>
             </div>
           </div>
-          <iframe class="pdf-frame" src="${escapeAttribute(src)}" title="${escapeAttribute(title)}"></iframe>
+          <div class="pdf-modal-stage" data-pdf-stage>
+            <div class="pdf-loading" data-pdf-loading>Učitavam stranu...</div>
+            <div class="pdf-error" data-pdf-error hidden>Nisam uspeo da učitam stranu PDF-a.</div>
+            <canvas class="pdf-canvas" data-pdf-canvas></canvas>
+          </div>
         </div>
       </div>
     `;
+  }
+
+  function syncPdfModalUi() {
+    if (!state.pdfModal) {
+      return;
+    }
+
+    const pageIndicator = document.querySelector("[data-pdf-page-indicator]");
+    const total = state.pdfModal.totalPages ? ` / ${state.pdfModal.totalPages}` : "";
+    const zoomPercent = `${Math.round((state.pdfModal.zoom ?? 1) * 100)}%`;
+    if (pageIndicator) {
+      pageIndicator.textContent = `Strana ${state.pdfModal.page}${total} · Zoom ${zoomPercent}`;
+    }
+
+    const prevButton = document.querySelector("[data-pdf-prev]");
+    const nextButton = document.querySelector("[data-pdf-next]");
+    if (prevButton) {
+      prevButton.disabled = state.pdfModal.page <= 1;
+    }
+    if (nextButton) {
+      nextButton.disabled = Boolean(state.pdfModal.totalPages) && state.pdfModal.page >= state.pdfModal.totalPages;
+    }
+  }
+
+  async function ensurePdfModule() {
+    if (!pdfRuntime.modulePromise) {
+      pdfRuntime.modulePromise = import("./vendor/pdfjs/pdf.min.mjs").then((pdfjsLib) => {
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "./vendor/pdfjs/pdf.worker.min.mjs";
+        return pdfjsLib;
+      });
+    }
+    return pdfRuntime.modulePromise;
+  }
+
+  async function ensurePdfDocument() {
+    if (pdfRuntime.document) {
+      return pdfRuntime.document;
+    }
+    if (!pdfRuntime.documentPromise) {
+      pdfRuntime.documentPromise = ensurePdfModule()
+        .then((pdfjsLib) => pdfjsLib.getDocument(data.meta.pdfPath).promise)
+        .then((pdfDocument) => {
+          pdfRuntime.document = pdfDocument;
+          return pdfDocument;
+        })
+        .catch((error) => {
+          pdfRuntime.documentPromise = null;
+          throw error;
+        });
+    }
+    return pdfRuntime.documentPromise;
+  }
+
+  async function renderPdfPage() {
+    if (!state.pdfModal) {
+      return;
+    }
+
+    const stage = document.querySelector("[data-pdf-stage]");
+    const canvas = document.querySelector("[data-pdf-canvas]");
+    const loading = document.querySelector("[data-pdf-loading]");
+    const errorBox = document.querySelector("[data-pdf-error]");
+
+    if (!stage || !canvas || !loading || !errorBox) {
+      return;
+    }
+
+    const token = ++pdfRuntime.renderToken;
+    loading.hidden = false;
+    errorBox.hidden = true;
+
+    try {
+      if (pdfRuntime.renderTask) {
+        try {
+          pdfRuntime.renderTask.cancel();
+        } catch {
+          // Ignore cancellation issues.
+        }
+      }
+
+      const pdfDocument = await ensurePdfDocument();
+      if (!state.pdfModal) {
+        return;
+      }
+
+      state.pdfModal.totalPages = pdfDocument.numPages;
+      state.pdfModal.page = clamp(state.pdfModal.page, 1, pdfDocument.numPages);
+      syncPdfModalUi();
+
+      const pdfPage = await pdfDocument.getPage(state.pdfModal.page);
+      const baseViewport = pdfPage.getViewport({ scale: 1 });
+      const stageWidth = Math.max(280, stage.clientWidth - 24);
+      const fitScale = stageWidth / baseViewport.width;
+      const zoom = state.pdfModal.zoom ?? 1;
+      const viewport = pdfPage.getViewport({ scale: fitScale * zoom });
+      const pixelRatio = window.devicePixelRatio || 1;
+      const context = canvas.getContext("2d");
+
+      canvas.width = Math.floor(viewport.width * pixelRatio);
+      canvas.height = Math.floor(viewport.height * pixelRatio);
+      canvas.style.width = `${viewport.width}px`;
+      canvas.style.height = `${viewport.height}px`;
+
+      const renderTask = pdfPage.render({
+        canvasContext: context,
+        viewport,
+        transform: pixelRatio === 1 ? null : [pixelRatio, 0, 0, pixelRatio, 0, 0],
+      });
+      pdfRuntime.renderTask = renderTask;
+      await renderTask.promise;
+      if (pdfRuntime.renderTask === renderTask) {
+        pdfRuntime.renderTask = null;
+      }
+
+      if (token !== pdfRuntime.renderToken) {
+        return;
+      }
+
+      loading.hidden = true;
+      const anchorOffset = await findPdfAnchorOffset(pdfPage, viewport, state.pdfModal.anchor);
+      stage.scrollTop = anchorOffset ?? 0;
+      syncPdfModalUi();
+    } catch (error) {
+      if (token !== pdfRuntime.renderToken) {
+        return;
+      }
+      if (error?.name === "RenderingCancelledException") {
+        return;
+      }
+      loading.hidden = true;
+      errorBox.hidden = false;
+      console.error(error);
+    }
+  }
+
+  async function findPdfAnchorOffset(pdfPage, viewport, anchor) {
+    const normalizedAnchor = normalizePdfSearch(anchor);
+    if (!normalizedAnchor) {
+      return 0;
+    }
+
+    const textContent = await pdfPage.getTextContent();
+    const items = textContent.items
+      .filter((item) => typeof item.str === "string" && item.str.trim())
+      .map((item) => ({
+        raw: item.str,
+        norm: normalizePdfSearch(item.str),
+        transform: item.transform,
+      }));
+
+    const exactItem = items.find((item) => item.norm.includes(normalizedAnchor));
+    if (exactItem) {
+      return Math.max(0, toViewportY(exactItem.transform, viewport) - 72);
+    }
+
+    const anchorPrefix = normalizedAnchor.slice(0, Math.min(normalizedAnchor.length, 36));
+    for (let index = 0; index < items.length; index += 1) {
+      const chunk = items.slice(index, index + 8);
+      const joined = chunk.map((item) => item.norm).join(" ");
+      if (joined.includes(normalizedAnchor) || (anchorPrefix && joined.includes(anchorPrefix))) {
+        return Math.max(0, toViewportY(chunk[0].transform, viewport) - 72);
+      }
+    }
+
+    const tokens = normalizedAnchor.split(" ").filter((token) => token.length >= 2);
+    let bestMatch = null;
+    let bestScore = 0;
+
+    for (let index = 0; index < items.length; index += 1) {
+      const chunk = items.slice(index, index + 10);
+      const joined = chunk.map((item) => item.norm).join(" ");
+      const score = tokens.reduce((sum, token) => sum + (joined.includes(token) ? 1 : 0), 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = chunk[0];
+      }
+    }
+
+    if (bestMatch && bestScore >= Math.min(2, tokens.length || 0)) {
+      return Math.max(0, toViewportY(bestMatch.transform, viewport) - 72);
+    }
+
+    return 0;
+  }
+
+  function normalizePdfSearch(value) {
+    return String(value ?? "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function toViewportY(transform, viewport) {
+    const [, y] = viewport.convertToViewportPoint(transform[4], transform[5]);
+    return y;
   }
 
   function renderTopicSelect(id, selectedValue) {
@@ -526,10 +782,64 @@
         state.pdfModal = {
           page: Number(button.getAttribute("data-open-pdf")),
           title: button.getAttribute("data-pdf-title") || "Originalni PDF",
+          anchor: button.getAttribute("data-pdf-anchor") || "",
+          zoom: 1,
+          totalPages: null,
         };
         render();
       });
     });
+
+    const prevButton = document.querySelector("[data-pdf-prev]");
+    if (prevButton) {
+      prevButton.addEventListener("click", () => {
+        if (!state.pdfModal) {
+          return;
+        }
+        state.pdfModal.page = Math.max(1, state.pdfModal.page - 1);
+        state.pdfModal.anchor = "";
+        syncPdfModalUi();
+        renderPdfPage();
+      });
+    }
+
+    const nextButton = document.querySelector("[data-pdf-next]");
+    if (nextButton) {
+      nextButton.addEventListener("click", () => {
+        if (!state.pdfModal) {
+          return;
+        }
+        const maxPage = state.pdfModal.totalPages ?? state.pdfModal.page + 1;
+        state.pdfModal.page = Math.min(maxPage, state.pdfModal.page + 1);
+        state.pdfModal.anchor = "";
+        syncPdfModalUi();
+        renderPdfPage();
+      });
+    }
+
+    const zoomOutButton = document.querySelector("[data-pdf-zoom-out]");
+    if (zoomOutButton) {
+      zoomOutButton.addEventListener("click", () => {
+        if (!state.pdfModal) {
+          return;
+        }
+        state.pdfModal.zoom = clamp((state.pdfModal.zoom ?? 1) / 1.15, 0.75, 3);
+        syncPdfModalUi();
+        renderPdfPage();
+      });
+    }
+
+    const zoomInButton = document.querySelector("[data-pdf-zoom-in]");
+    if (zoomInButton) {
+      zoomInButton.addEventListener("click", () => {
+        if (!state.pdfModal) {
+          return;
+        }
+        state.pdfModal.zoom = clamp((state.pdfModal.zoom ?? 1) * 1.15, 0.75, 3);
+        syncPdfModalUi();
+        renderPdfPage();
+      });
+    }
 
     document.querySelectorAll("[data-close-pdf], [data-close-pdf-button]").forEach((element) => {
       element.addEventListener("click", () => {
@@ -627,5 +937,17 @@
 
   function escapeAttribute(value) {
     return escapeHtml(value).replaceAll("\n", " ");
+  }
+
+  function clamp(value, min, max) {
+    return Math.min(max, Math.max(min, value));
+  }
+
+  function debounce(fn, delay) {
+    let timeoutId = null;
+    return (...args) => {
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => fn(...args), delay);
+    };
   }
 })();
