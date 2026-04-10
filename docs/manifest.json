@@ -1,0 +1,17 @@
+{
+  "name": "Prijemni Matematika",
+  "short_name": "Prijemni",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f5efe2",
+  "theme_color": "#ad4f2c",
+  "lang": "sr",
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
